@@ -1,0 +1,18 @@
+fastapi==0.168.1
+uvicorn[standard]==0.57.0
+websockets==17.4
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-multipart==0.0.34
+requests==2.34.2
+httpx==0.29.0
+python-dotenv==1.2.4
+
+# Authentication & Authorization
+ldap3==2.9.1
+python-jose[cryptography]==3.5.0
+bcrypt==5.1.0
+slowapi==0.1.10
+
+# Local geolocation (C6): pure-Python MaxMind .mmdb reader
+maxminddb==3.3.0

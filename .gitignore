@@ -1,0 +1,81 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.venv/
+venv/
+ENV/
+env/
+plans/
+test/
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Vite
+dist/
+dist-ssr/
+
+# Environment variables
+.env
+.env.local
+.env.production
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.atl/
+.opencode/
+.kilo/
+.ruff_cache/
+docs/
+odd/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# SSH host keys: never commit the real known_hosts. The .example file is the
+# only tracked one; deployments seed their own (see ssh_known_hosts.example).
+backend/ssh_known_hosts
+backend/data/ssh_known_hosts
+
+# Geolocation cache and the MaxMind database (GeoLite2 licensing does not
+# allow redistributing the .mmdb; it must never be committed).
+geo_cache.json
+*.db
+*.mmdb
+
+# Backups
+*.bundle
+*.tsbuildinfo
+# Tareas locales de ODD
+odd/

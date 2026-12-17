@@ -1,0 +1,144 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        HTTP_PROXY: ${HTTP_PROXY}
+        HTTPS_PROXY: ${HTTPS_PROXY}
+        NO_PROXY: ${NO_PROXY}
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
+    container_name: openvpn-monitor-backend
+    ports:
+      - "8001:8001"
+    environment:
+      - OPENVPN_HOST=${OPENVPN_HOST:-host.docker.internal}
+      - OPENVPN_PORT=${OPENVPN_PORT:-7505}
+      - OPENVPN_TIMEOUT=${OPENVPN_TIMEOUT:-2}
+      - REFRESH_SECONDS=${REFRESH_SECONDS:-30}
+      - ALERT_HOURS=${ALERT_HOURS:-168}
+      - WARNING_HOURS=${WARNING_HOURS:-48}
+      - GEO_TTL_SECONDS=${GEO_TTL_SECONDS:-86400}
+      - GEO_ENABLED=${GEO_ENABLED:-true}
+      - GEOIP_DB_PATH=${GEOIP_DB_PATH:-/app/data/GeoLite2-City.mmdb}
+      - API_HOST=0.0.0.0
+      - API_PORT=8001
+      - ENABLE_DOCS=${ENABLE_DOCS:-false}
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+      # Connection Log Settings
+      - CONNECTION_LOG_SYNC_INTERVAL=${CONNECTION_LOG_SYNC_INTERVAL:-30}
+      - CONNECTION_LOG_RETENTION_DAYS=${CONNECTION_LOG_RETENTION_DAYS:-90}
+      - CONNECTION_LOG_CLEANUP_INTERVAL_HOURS=${CONNECTION_LOG_CLEANUP_INTERVAL_HOURS:-24}
+      # Authentication Mode: "ldap" or "local"
+      # Client IP that the login rate limit and the audit log must record: the
+      # backend trusts X-Forwarded-For only from this peer. Empty means "resolve
+      # the frontend container at boot" (see docker-entrypoint.sh).
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-}
+      - AUTH_MODE=${AUTH_MODE:-local}
+      # Local Auth (used when AUTH_MODE=local)
+      # No default on purpose: with AUTH_MODE=local the backend refuses to boot
+      # without an explicit password, and rejects the published placeholder.
+      - LOCAL_ADMIN_USERNAME=${LOCAL_ADMIN_USERNAME:-admin}
+      - LOCAL_ADMIN_PASSWORD=${LOCAL_ADMIN_PASSWORD:-}
+      - LOCAL_ADMIN_EMAIL=${LOCAL_ADMIN_EMAIL:-admin@example.com}
+      - LOCAL_ADMIN_DISPLAY_NAME=${LOCAL_ADMIN_DISPLAY_NAME:-Administrator}
+      # LDAP Configuration (used when AUTH_MODE=ldap)
+      - LDAP_SERVER=${LDAP_SERVER:-}
+      - LDAP_DOMAIN=${LDAP_DOMAIN:-}
+      - LDAP_BASE_DN=${LDAP_BASE_DN:-}
+      - LDAP_BIND_USER=${LDAP_BIND_USER:-}
+      - LDAP_BIND_PASSWORD=${LDAP_BIND_PASSWORD:-}
+      - LDAP_USER_SEARCH_BASE=${LDAP_USER_SEARCH_BASE:-}
+      - LDAP_GROUP_SEARCH_BASE=${LDAP_GROUP_SEARCH_BASE:-}
+      # LDAP transport security
+      - LDAP_START_TLS=${LDAP_START_TLS:-false}
+      - LDAP_REQUIRE_TLS=${LDAP_REQUIRE_TLS:-false}
+      - LDAP_TLS_CA_CERT=${LDAP_TLS_CA_CERT:-}
+      # Only for controlled networks: disables LDAP server certificate validation.
+      - LDAP_ALLOW_INSECURE_TLS=${LDAP_ALLOW_INSECURE_TLS:-false}
+      # JWT Configuration
+      # Required: no default, and the backend rejects weak or placeholder keys.
+      - "JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY is required (generate one with openssl rand -hex 32)}"
+      - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
+      - JWT_EXPIRATION_MINUTES=${JWT_EXPIRATION_MINUTES:-480}
+      # Session cookies (C5): the JWT travels in an HttpOnly cookie and the
+      # page-readable CSRF cookie backs double-submit validation. SECURE=auto
+      # marks them Secure per request (https scheme or the trusted proxy's
+      # X-Forwarded-Proto); true/false force it.
+      - SESSION_COOKIE_NAME=${SESSION_COOKIE_NAME:-ovpn_session}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-auto}
+      - SESSION_COOKIE_SAMESITE=${SESSION_COOKIE_SAMESITE:-strict}
+      - CSRF_COOKIE_NAME=${CSRF_COOKIE_NAME:-ovpn_csrf}
+      # Authorization & CORS
+      - AUTHORIZED_GROUPS=${AUTHORIZED_GROUPS:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:5173}
+      # SSH Configuration for CCD Access
+      - SSH_USER=${SSH_USER:-}
+      - SSH_HOST=${SSH_HOST:-}
+      - SSH_PORT=${SSH_PORT:-22}
+      - SSH_KEY_PATH=${SSH_KEY_PATH:-}
+      - SSH_CCD_PATH=${SSH_CCD_PATH:-/etc/openvpn/ccd/}
+      # SSH host key verification (C9): the known_hosts file is no longer
+      # bind-mounted from the repo (host keys are never committed). The
+      # entrypoint seeds it on first boot (trust-on-first-use) into the
+      # writable data volume; pre-seed backend/data/ssh_known_hosts with a
+      # verified file, or override this path with your own mount.
+      - SSH_KNOWN_HOSTS_PATH=${SSH_KNOWN_HOSTS_PATH:-/app/data/ssh_known_hosts}
+      - USERS_CACHE_TTL_SECONDS=${USERS_CACHE_TTL_SECONDS:-300}
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/logs:/app/logs
+      - ./backend/data:/app/data
+      - ./geo_cache.json:/app/app/services/geo_cache.json
+      - ${SSH_KEY_PATH:-/dev/null}:/home/app/.ssh/id_rsa:ro
+    restart: unless-stopped
+    networks:
+      - openvpn-monitor-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        HTTP_PROXY: ${HTTP_PROXY}
+        HTTPS_PROXY: ${HTTPS_PROXY}
+        NO_PROXY: ${NO_PROXY}
+        VITE_ALERT_HOURS: ${VITE_ALERT_HOURS:-168}
+        VITE_WARNING_HOURS: ${VITE_WARNING_HOURS:-48}
+        VITE_API_URL: ${VITE_API_URL:-}
+        VITE_WS_URL: ${VITE_WS_URL:-}
+    container_name: openvpn-monitor-frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - HTTP_PROXY=${HTTP_PROXY}
+      - HTTPS_PROXY=${HTTPS_PROXY}
+      - NO_PROXY=${NO_PROXY}
+      - VITE_ALERT_HOURS=${VITE_ALERT_HOURS:-168}
+      - VITE_WARNING_HOURS=${VITE_WARNING_HOURS:-48}
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - openvpn-monitor-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5173"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+networks:
+  openvpn-monitor-network:
+    driver: bridge

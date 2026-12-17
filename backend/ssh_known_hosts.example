@@ -1,0 +1,38 @@
+# Example SSH known_hosts — the REAL file is NEVER committed.
+#
+# The backend refuses every SSH connection without a known_hosts file
+# (StrictHostKeyChecking=yes), so each deployment provides its own. Committing
+# backend/ssh_known_hosts would publish your infrastructure (server IP plus
+# its host keys), which is exactly what C9 removed; the path is gitignored.
+
+## Recipe: seed the file for your OpenVPN server
+
+    ssh-keyscan -p <port> <host> > backend/ssh_known_hosts
+
+Inside the container the entrypoint does this automatically on first boot
+when SSH_HOST is set and the file is missing or empty. That is
+trust-on-first-use (TOFU): the scan is NOT authenticated, so anything that
+answers on that host:port gets trusted.
+
+## Verify the fingerprint out of band BEFORE trusting the file
+
+    ssh-keyscan -p <port> <host> | ssh-keygen -lf -
+
+Compare that fingerprint with the one reported by the server administrator,
+read ON the server over a channel you already trust:
+
+    ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub
+
+If they do not match, delete the file you just generated: you scanned an
+impostor.
+
+## Production: pre-seed instead of trusting the scan
+
+Put the verified file where the backend can read it and point
+SSH_KNOWN_HOSTS_PATH at it. The docker-compose default is
+/app/data/ssh_known_hosts (bind-mounted from ./backend/data, gitignored), so
+copying your verified file there is enough:
+
+    cp backend/ssh_known_hosts backend/data/ssh_known_hosts
+
+or mount your own file and set SSH_KNOWN_HOSTS_PATH to its container path.
