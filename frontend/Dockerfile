@@ -1,5 +1,5 @@
 # Build stage
-FROM node:26-alpine AS builder
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -27,7 +27,7 @@ COPY package*.json ./
 
 # Install dependencies (ensure devDependencies are installed)
 ENV NODE_ENV=development
-RUN npm install
+RUN npm ci
 
 # Copy source code
 COPY . .
@@ -36,7 +36,7 @@ COPY . .
 RUN npm run build
 
 # Production stage
-FROM nginx:alpine
+FROM nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 # Install curl for health checks
 RUN apk add --no-cache curl

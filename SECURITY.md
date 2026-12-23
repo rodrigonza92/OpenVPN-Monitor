@@ -59,9 +59,12 @@ Lo que queda abierto o depende del despliegue:
 El código soporta `ldaps://`, `StartTLS` y validación contra una CA
 (`LDAP_TLS_CA_CERT`). Si el controlador de dominio sólo negocia versiones viejas
 de TLS, `ldap_client` puede correr con `LDAP_ALLOW_INSECURE_TLS=true`, que
-deshabilita la validación **y lo advierte en el log**; en ese caso las
-credenciales viajan sin cifrar y es una decisión de infraestructura, no del
-código.
+deshabilita la validación **y lo advierte en el log**. En producción ese opt-in
+se rechaza al arrancar (el default `ENABLE_DOCS=false` marca producción); sólo
+se admite en laboratorios/entornos de prueba marcados explícitamente con
+`ENABLE_DOCS=true`, donde las credenciales viajarían sin validación del
+certificado. En producción, configurar `LDAP_TLS_CA_CERT` o validar el
+certificado del DC.
 
 ## Buenas prácticas de despliegue
 
@@ -71,6 +74,6 @@ código.
    TLS adelante y el proxy listado en `FORWARDED_ALLOW_IPS`; `auto` ignora
    `X-Forwarded-Proto` de clientes directos no confiables.
 3. Restringir `CORS_ORIGINS` al origen real del frontend.
-4. Dejar `ENABLE_DOCS=false`.
+4. Dejar `ENABLE_DOCS=false` y `ENVIRONMENT=production` (default), y exigir certificado LDAP válido.
 5. Mantener la base `.mmdb` y el `known_hosts` fuera del repo (ya está en
    `.gitignore`).

@@ -125,6 +125,8 @@ Todas las variables están documentadas en `.env.docker.example`. Las que import
 | `AUTHORIZED_GROUPS` | grupos que pueden entrar |
 | `GEOIP_DB_PATH` | ruta de la `.mmdb` local |
 | `ENABLE_DOCS` | expone `/docs` (dejar en `false` en producción) |
+| `ENVIRONMENT` | `production` por defecto; sólo `development`/`test` habilitan opt-ins de laboratorio |
+| `LDAP_ALLOW_INSECURE_TLS` | opt-in de laboratorio; se rechaza al arrancar salvo `ENVIRONMENT=development` o `test`; usar `LDAP_TLS_CA_CERT` |
 | `CORS_ORIGINS` | orígenes permitidos, explícitos |
 
 ## API

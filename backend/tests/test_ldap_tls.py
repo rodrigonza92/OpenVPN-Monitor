@@ -87,3 +87,43 @@ def test_start_tls_counts_as_tls_in_use(monkeypatch, server):
     client = LDAPAuthClient(tls_ca_cert=None, allow_insecure_tls=True)
 
     assert client._uses_tls() is True
+
+
+# MO-05: reject the insecure LDAP TLS opt-in in production (default); allow it
+# only in an explicitly marked non-production environment.
+
+def test_insecure_ldap_tls_is_rejected_in_production(make_settings):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError) as excinfo:
+        make_settings(ldap_allow_insecure_tls=True)
+
+    message = str(excinfo.value)
+    assert "LDAP_ALLOW_INSECURE_TLS" in message
+    assert "ENVIRONMENT" in message
+    assert "LDAP_TLS_CA_CERT" in message
+
+
+def test_insecure_ldap_tls_is_allowed_in_explicit_non_production(make_settings, caplog):
+    with caplog.at_level(logging.WARNING, logger="app.config"):
+        settings_obj = make_settings(environment="development", ldap_allow_insecure_tls=True)
+
+    assert settings_obj.ldap_allow_insecure_tls is True
+    assert settings_obj.environment == "development"
+    assert "non-production" in caplog.text
+    assert "LDAP_ALLOW_INSECURE_TLS" in caplog.text
+
+
+def test_production_allows_secure_ldap_tls_configuration(make_settings):
+    settings_obj = make_settings(ldap_allow_insecure_tls=False)
+
+    assert settings_obj.ldap_allow_insecure_tls is False
+    assert settings_obj.enable_docs is False
+
+
+def test_non_production_without_insecure_opt_in_is_silent(make_settings, caplog):
+    with caplog.at_level(logging.WARNING, logger="app.config"):
+        settings_obj = make_settings(environment="development", ldap_allow_insecure_tls=False)
+
+    assert settings_obj.ldap_allow_insecure_tls is False
+    assert "LDAP_ALLOW_INSECURE_TLS" not in caplog.text

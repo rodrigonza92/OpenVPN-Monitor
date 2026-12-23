@@ -1,3 +1,6 @@
 # Development/test dependencies. Installed separately from requirements.txt:
 #   pip install -r requirements.txt -r requirements-dev.txt
 pytest==9.2.0
+
+# Supply-chain audit tool used in CI.
+pip-audit==2.10.1

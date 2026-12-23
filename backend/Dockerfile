@@ -1,4 +1,4 @@
-FROM python:3.15-slim
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -30,11 +30,11 @@ ENV TZ=America/Argentina/Buenos_Aires
 
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
-# Copy requirements first for better caching
-COPY requirements.txt .
+# Copy the hash-locked requirements first for better caching (MO-04)
+COPY requirements.lock .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies with mandatory hashes
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 # Copy application code
 COPY . .

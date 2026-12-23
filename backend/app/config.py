@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     api_port: int
     # Expose /docs, /redoc and /openapi.json. Keep disabled in production.
     enable_docs: bool = False
+    # Deployment environment marker for dev-only opt-ins. Defaults to
+    # production so unsafe lab switches are rejected unless explicitly set.
+    environment: str = "production"
 
     # Stats settings
     stats_collection_interval: int = 300  # 5 minutes
@@ -225,6 +228,24 @@ class Settings(BaseSettings):
             logger.warning(
                 "SESSION_COOKIE_SECURE=false: session cookies will travel "
                 "without the Secure attribute even over HTTPS."
+            )
+        if self.ldap_allow_insecure_tls:
+            # MO-05: reject the insecure LDAP TLS opt-in unless the deployment
+            # explicitly identifies itself as a non-production lab.
+            env = (self.environment or '').strip().lower()
+            if env not in {'development', 'dev', 'test', 'testing', 'local'}:
+                raise ValueError(
+                    "LDAP_ALLOW_INSECURE_TLS=true is rejected in production "
+                    "(ENVIRONMENT defaults to production). Configure "
+                    "LDAP_TLS_CA_CERT or use LDAPS/StartTLS with certificate "
+                    "validation; the insecure opt-in is only for labs with "
+                    "ENVIRONMENT=development or test."
+                )
+            logger.warning(
+                "LDAP_ALLOW_INSECURE_TLS=true allowed only because "
+                "ENVIRONMENT=%s marks a non-production environment; LDAP "
+                "certificate validation is disabled.",
+                env,
             )
         if "*" in (self.cors_origins or []):
             logger.warning(
