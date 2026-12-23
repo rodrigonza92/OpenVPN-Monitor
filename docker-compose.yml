@@ -59,6 +59,7 @@ services:
       - LDAP_TLS_CA_CERT=${LDAP_TLS_CA_CERT:-}
       # Only for controlled networks: disables LDAP server certificate validation.
       - LDAP_ALLOW_INSECURE_TLS=${LDAP_ALLOW_INSECURE_TLS:-false}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
       # JWT Configuration
       # Required: no default, and the backend rejects weak or placeholder keys.
       - "JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY is required (generate one with openssl rand -hex 32)}"
