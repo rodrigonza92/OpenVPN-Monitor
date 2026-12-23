@@ -93,7 +93,7 @@ docker compose up -d --build
 ```
 
 - Frontend: `http://localhost:5173`
-- API: `http://localhost:8001`
+- API: `http://localhost:8001` (el compose publica el 8001 sólo en `127.0.0.1`)
 - Documentación de la API: deshabilitada por defecto; con `ENABLE_DOCS=true`
   queda en `http://localhost:8001/docs`.
 
@@ -102,7 +102,7 @@ docker compose up -d --build
 ```bash
 cd backend && python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
-uvicorn app.main:app --reload --port 8001
+SESSION_COOKIE_SECURE=false uvicorn app.main:app --reload --port 8001
 
 cd frontend && npm install && npm run dev
 ```

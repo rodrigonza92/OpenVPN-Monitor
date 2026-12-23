@@ -11,7 +11,7 @@ services:
         APP_GID: ${APP_GID:-1000}
     container_name: openvpn-monitor-backend
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     environment:
       - OPENVPN_HOST=${OPENVPN_HOST:-host.docker.internal}
       - OPENVPN_PORT=${OPENVPN_PORT:-7505}
@@ -65,11 +65,12 @@ services:
       - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
       - JWT_EXPIRATION_MINUTES=${JWT_EXPIRATION_MINUTES:-480}
       # Session cookies (C5): the JWT travels in an HttpOnly cookie and the
-      # page-readable CSRF cookie backs double-submit validation. SECURE=auto
-      # marks them Secure per request (https scheme or the trusted proxy's
-      # X-Forwarded-Proto); true/false force it.
+      # page-readable CSRF cookie backs double-submit validation. SECURE=true
+      # is the safe default; auto marks them Secure per request (https scheme
+      # or the trusted proxy's X-Forwarded-Proto); false forces it off (only
+      # for explicit plain-HTTP local development).
       - SESSION_COOKIE_NAME=${SESSION_COOKIE_NAME:-ovpn_session}
-      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-auto}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-true}
       - SESSION_COOKIE_SAMESITE=${SESSION_COOKIE_SAMESITE:-strict}
       - CSRF_COOKIE_NAME=${CSRF_COOKIE_NAME:-ovpn_csrf}
       # Authorization & CORS

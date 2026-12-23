@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import os
 from pathlib import PurePosixPath
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Iterable
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -15,16 +15,29 @@ logger = logging.getLogger(__name__)
 class SSHClientService:
     """Service for executing SSH commands on remote OpenVPN server."""
 
-    SAFE_TOKENS = {
-        'for', 'in', 'do', 'done',
-        'echo', 'cat', 'ls', 'test', 'stat', 'find', 'head',
-        '&&', '||', '|',
-        '2>/dev/null',
-    }
-    # Allow quoted format strings like stat -c "%s %Y" and other safe tokens.
-    SAFE_IDENTIFIER_REGEX = re.compile(r'^[A-Za-z0-9@._/\-:=$% ]+$')
-    SAFE_VARIABLE_REGEX = re.compile(r'^\$[A-Za-z_][A-Za-z0-9_]*$')
-    SAFE_FILE_TAG_REGEX = re.compile(r'^===FILE:\$[A-Za-z_][A-Za-z0-9_]*===$')
+    # Strict component and remote-argument allowlists (MO-03). Inputs are
+    # validated before being quoted, and the remote command string is checked
+    # against an allowlist of command names.
+    SAFE_SSH_USER_REGEX = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.@-]*$')
+    SAFE_SSH_HOST_REGEX = re.compile(r'^[A-Za-z0-9][A-Za-z0-9.:_-]*$')
+    SAFE_REMOTE_PATH_REGEX = re.compile(r'^/[A-Za-z0-9._@+/-]*$')
+    FORBIDDEN_VALUE_CHARS = frozenset("\r\n\x00;`$\"'\\")
+    SAFE_REMOTE_COMMANDS = frozenset({
+        'for', 'test', 'ls', 'cat', 'stat', 'find', 'head', 'echo',
+    })
+    # Exact shapes of the two fixed-template batch loops; the only commands
+    # allowed to carry ';' shell separators.
+    _BATCH_PATH_TOKEN = r"[A-Za-z0-9._@+/-]+"
+    SAFE_BATCH_READ_REGEX = re.compile(
+        r"^for f in(?: " + _BATCH_PATH_TOKEN + r")+; do "
+        r"echo '===FILE:'\"\$f\"'==='; "
+        r'cat "\$f" 2>/dev/null; done$'
+    )
+    SAFE_BATCH_INFO_REGEX = re.compile(
+        r"^for f in(?: " + _BATCH_PATH_TOKEN + r")+; do "
+        r"echo '===FILE:'\"\$f\"'==='; "
+        r'stat -c "%s %Y" "\$f" 2>/dev/null \|\| echo "0 0"; done$'
+    )
     ALTERNATE_CCD_PATHS = [
         '/etc/openvpn/ccd/',
         '/etc/openvpn/server/ccd/',
@@ -42,68 +55,68 @@ class SSHClientService:
         self.ssh_known_hosts_path = getattr(settings, 'ssh_known_hosts_path', None)
         self._ccd_path_checked = False
 
-    def _normalize_token(self, token: str) -> str:
-        token = token.strip()
-        if token.endswith(';'):
-            token = token[:-1]
-        return token
+    def _quote_remote_path(self, value: str, label: str = "path") -> str:
+        """Validate and quote one remote path argument.
 
-    def _validate_command(self, command: str) -> bool:
-        """Validate that the command uses only safe tokens and safe paths.
-
-        Args:
-            command: The command to validate
-
-        Returns:
-            True if command is safe, False otherwise
+        Single explicit helper for all interpolated remote values: rejects
+        control characters, shell metacharacters, quotes, command
+        substitution and traversal segments, then quotes with ``shlex.quote``.
         """
-        if not command:
-            return False
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"SSH {label} must be a non-empty string")
+        if any(ch in value for ch in self.FORBIDDEN_VALUE_CHARS):
+            raise ValueError(f"SSH {label} contains forbidden characters")
+        if ".." in value.split("/"):
+            raise ValueError(f"SSH {label} must not contain '..' segments")
+        if not self.SAFE_REMOTE_PATH_REGEX.fullmatch(value):
+            raise ValueError(f"SSH {label} contains disallowed characters: {value!r}")
+        return shlex.quote(value)
 
-        if '`' in command or '$(' in command or '${' in command:
-            logger.error("SSH command rejected because it contains command substitution")
-            return False
+    def _validate_remote_command(self, command: str) -> bool:
+        """Validate a fully assembled remote command string.
 
-        tokens = shlex.split(command, comments=False, posix=True)
-        
-        for token in tokens:
-            normalized_token = self._normalize_token(token)
-            if not normalized_token:
-                continue
-
-            if normalized_token in self.SAFE_TOKENS:
-                continue
-
-            if self.SAFE_VARIABLE_REGEX.match(normalized_token):
-                continue
-
-            if self.SAFE_FILE_TAG_REGEX.match(normalized_token):
-                continue
-
-            if normalized_token.startswith(self.ssh_ccd_path) and self.SAFE_IDENTIFIER_REGEX.match(normalized_token):
-                continue
-
-            if self.SAFE_IDENTIFIER_REGEX.match(normalized_token):
-                continue
-
-            logger.error(
-                "SSH command contains non-whitelisted or unsafe token: '%s' in command: '%s'",
-                normalized_token,
-                command,
+        The command name must be in the strict allowlist and the string must
+        carry no control characters or command substitution.
+        """
+        if not command or any(ch in command for ch in "\r\n\x00"):
+            raise ValueError("SSH command contains control characters")
+        if "`" in command or "$(" in command:
+            raise ValueError("SSH command contains command substitution")
+        first_token = command.split(None, 1)[0]
+        if first_token not in self.SAFE_REMOTE_COMMANDS:
+            raise ValueError(
+                f"SSH command not in allowlist: {first_token!r}"
             )
-            return False
-
+        if first_token == 'for':
+            if not (
+                self.SAFE_BATCH_READ_REGEX.fullmatch(command)
+                or self.SAFE_BATCH_INFO_REGEX.fullmatch(command)
+            ):
+                raise ValueError("SSH loop command does not match a safe template")
+        elif ';' in command:
+            raise ValueError("SSH command contains a shell separator")
         return True
 
+    def _validate_ssh_endpoint(self) -> None:
+        user = self.ssh_user
+        host = self.ssh_host
+        if not user or not self.SAFE_SSH_USER_REGEX.fullmatch(str(user)):
+            raise ValueError(f"Invalid SSH_USER: {user!r}")
+        if not host or not self.SAFE_SSH_HOST_REGEX.fullmatch(str(host)):
+            raise ValueError(f"Invalid SSH_HOST: {host!r}")
+
     def _build_ssh_command(self, command: str) -> List[str]:
-        """Build SSH command with connection parameters.
+        """Build the local ssh argv list and validate its components.
 
         Args:
-            command: Command to execute on remote server
+            command: Validated remote command string
 
         Returns:
-            List of command parts for subprocess
+            List of command parts for subprocess (never shell=True)
         """
+        self._validate_ssh_endpoint()
+        self._validate_remote_command(command)
+
         known_hosts = self.ssh_known_hosts_path
         if not known_hosts or not os.path.exists(known_hosts):
             raise RuntimeError(
@@ -119,6 +132,7 @@ class SSHClientService:
             '-o', 'BatchMode=yes',
             '-o', 'PasswordAuthentication=no',
             '-o', f'ConnectTimeout={settings.ssh_timeout}',
+            '-l', str(self.ssh_user),
         ]
 
         if self.ssh_port != 22:
@@ -127,15 +141,16 @@ class SSHClientService:
         if self.ssh_key_path and os.path.exists(self.ssh_key_path):
             ssh_cmd.extend(['-i', self.ssh_key_path])
 
-        ssh_cmd.append(f'{self.ssh_user}@{self.ssh_host}')
+        ssh_cmd.append(str(self.ssh_host))
         ssh_cmd.append(command)
 
         return ssh_cmd
 
     def _directory_exists(self, path: str) -> bool:
         """Check whether a remote directory exists."""
-        command = f'test -d {shlex.quote(path)} && echo "exists" || echo "not_exists"'
         try:
+            quoted = self._quote_remote_path(path)
+            command = f'test -d {quoted} && echo "exists" || echo "not_exists"'
             output = self._execute_command(command)
             return output.strip() == 'exists'
         except Exception as exc:
@@ -150,9 +165,16 @@ class SSHClientService:
             return None
 
         discovered_path = output.splitlines()[0].strip()
-        if discovered_path:
-            return discovered_path if discovered_path.endswith('/') else discovered_path + '/'
-        return None
+        if not discovered_path:
+            return None
+        if not discovered_path.endswith('/'):
+            discovered_path += '/'
+        try:
+            self._quote_remote_path(discovered_path, label="discovered CCD path")
+        except ValueError as exc:
+            logger.warning('Ignoring unsafe discovered CCD path %r: %s', discovered_path, exc)
+            return None
+        return discovered_path
 
     def _resolve_ccd_path(self) -> None:
         """Resolve the remote CCD directory path by trying configured and alternate locations."""
@@ -191,10 +213,10 @@ class SSHClientService:
         )
 
     def _execute_command(self, command: str) -> str:
-        """Execute a command on remote server via SSH (internal).
+        """Execute a validated command on remote server via SSH (internal).
 
         Args:
-            command: Command to execute
+            command: Validated remote command string
 
         Returns:
             Command output as string
@@ -202,14 +224,13 @@ class SSHClientService:
         Raises:
             ConnectionError: If SSH connection fails
             RuntimeError: If command execution fails
-            ValueError: If command contains non-whitelisted commands
+            ValueError: If command contains non-whitelisted operations
         """
         if not all([self.ssh_user, self.ssh_host]):
             raise RuntimeError("SSH configuration not complete. Please set SSH_USER and SSH_HOST.")
 
-        # Validate command against whitelist
-        if not self._validate_command(command):
-            raise ValueError(f"Command contains non-whitelisted operations: {command}")
+        # Validate remote command allowlist before building ssh argv.
+        self._validate_remote_command(command)
 
         try:
             ssh_cmd = self._build_ssh_command(command)
@@ -259,7 +280,8 @@ class SSHClientService:
                     "Check SSH_CCD_PATH or remote OpenVPN configuration."
                 )
 
-        command = f'ls -1 {shlex.quote(path)}'
+        quoted = self._quote_remote_path(path)
+        command = f'ls -1 {quoted}'
         output = self._execute_command(command)
         return [line.strip() for line in output.splitlines() if line.strip()]
 
@@ -272,7 +294,8 @@ class SSHClientService:
         Returns:
             File contents as string
         """
-        command = f'cat {shlex.quote(filepath)}'
+        quoted = self._quote_remote_path(filepath)
+        command = f'cat {quoted}'
         return self._execute_command(command)
 
     def file_exists(self, filepath: str) -> bool:
@@ -284,7 +307,8 @@ class SSHClientService:
         Returns:
             True if file exists, False otherwise
         """
-        command = f'test -f {shlex.quote(filepath)} && echo "exists" || echo "not_exists"'
+        quoted = self._quote_remote_path(filepath)
+        command = f'test -f {quoted} && echo "exists" || echo "not_exists"'
         output = self._execute_command(command)
         return output.strip() == "exists"
 
@@ -297,7 +321,8 @@ class SSHClientService:
         Returns:
             Dictionary with 'size' and 'modified' keys
         """
-        command = f'stat -c "%s %Y" {shlex.quote(filepath)}'
+        quoted = self._quote_remote_path(filepath)
+        command = f'stat -c "%s %Y" {quoted}'
         output = self._execute_command(command)
         parts = output.strip().split()
         if len(parts) >= 2:
@@ -307,11 +332,14 @@ class SSHClientService:
             }
         return {'size': 0, 'modified': None}
 
+    def _quote_remote_paths(self, file_paths: Iterable[str]) -> List[str]:
+        return [self._quote_remote_path(path) for path in file_paths]
+
     def batch_get_file_info(self, file_paths: List[str]) -> Dict[str, dict]:
         """Get file info for multiple files in a single SSH call.
 
         Uses a for loop with file delimiters, same pattern as batch_read_files.
-        All paths are quoted with shlex.quote() for safety.
+        All paths are validated and quoted through _quote_remote_path().
 
         Args:
             file_paths: List of full paths to files on remote server
@@ -323,7 +351,7 @@ class SSHClientService:
         if not file_paths:
             return {}
 
-        quoted_paths = ' '.join(shlex.quote(path) for path in file_paths)
+        quoted_paths = ' '.join(self._quote_remote_paths(file_paths))
         command = (
             f"for f in {quoted_paths}; do "
             "echo '===FILE:'\"$f\"'==='; "
@@ -365,7 +393,7 @@ class SSHClientService:
         """Read multiple files at once via SSH.
 
         Uses a for loop with file delimiters to batch-read files in a single SSH call.
-        All paths are quoted with shlex.quote() for safety.
+        All paths are validated and quoted through _quote_remote_path() for safety.
 
         Args:
             file_paths: List of full paths to files on remote server
@@ -373,7 +401,7 @@ class SSHClientService:
         Returns:
             Dict mapping filename (basename) to file content
         """
-        quoted_paths = ' '.join(shlex.quote(path) for path in file_paths)
+        quoted_paths = ' '.join(self._quote_remote_paths(file_paths))
         command = (
             f"for f in {quoted_paths}; do "
             "echo '===FILE:'\"$f\"'==='; "

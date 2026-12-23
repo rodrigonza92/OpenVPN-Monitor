@@ -67,8 +67,9 @@ código.
 
 1. Poner el panel detrás de un proxy con TLS (Caddy, nginx con certificado) y no
    publicar 8001/5173 fuera de la red interna.
-2. `SESSION_COOKIE_SECURE=true` cuando hay TLS adelante (o `auto`, que decide por
-   `X-Forwarded-Proto`).
+2. Mantener `SESSION_COOKIE_SECURE=true` (default seguro). Usar `auto` sólo con
+   TLS adelante y el proxy listado en `FORWARDED_ALLOW_IPS`; `auto` ignora
+   `X-Forwarded-Proto` de clientes directos no confiables.
 3. Restringir `CORS_ORIGINS` al origen real del frontend.
 4. Dejar `ENABLE_DOCS=false`.
 5. Mantener la base `.mmdb` y el `known_hosts` fuera del repo (ya está en

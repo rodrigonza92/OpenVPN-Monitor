@@ -60,6 +60,13 @@ def _fresh_limiter():
 
 
 @pytest.fixture(autouse=True)
+def _auto_cookie_mode(monkeypatch):
+    """Most cookie tests exercise the per-request ``auto`` decision; the safe
+    production default (``true``) is covered explicitly below."""
+    monkeypatch.setattr(settings, "session_cookie_secure", "auto")
+
+
+@pytest.fixture(autouse=True)
 def _local_admin_is_authorized(monkeypatch):
     """LocalAuthClient puts the local admin in the group ``admin``; a real
     deployment lists that group in AUTHORIZED_GROUPS. The suite default is
@@ -95,9 +102,12 @@ def test_session_cookie_settings_have_the_contract_defaults(make_settings):
     s = make_settings()
 
     assert s.session_cookie_name == "ovpn_session"
-    assert s.session_cookie_secure == "auto"
+    # MO-02: Secure is the safe default so production cannot silently omit it.
+    assert s.session_cookie_secure == "true"
     assert s.session_cookie_samesite == "strict"
     assert s.csrf_cookie_name == "ovpn_csrf"
+    assert s.forwarded_allow_ips == ""
+    assert s.trusted_proxy_hops == 1
 
 
 @pytest.mark.parametrize("value", ["auto", "true", "false"])
@@ -111,6 +121,27 @@ def test_session_cookie_secure_rejects_anything_else(make_settings, value):
         make_settings(session_cookie_secure=value)
 
     assert "SESSION_COOKIE_SECURE" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("value", ["*", "testclient,*", "127.0.0.1,*"])
+def test_forwarded_allow_ips_rejects_wildcard(make_settings, value):
+    with pytest.raises(ValidationError) as excinfo:
+        make_settings(forwarded_allow_ips=value)
+
+    assert "FORWARDED_ALLOW_IPS" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_trusted_proxy_hops_rejects_non_positive(make_settings, value):
+    with pytest.raises(ValidationError) as excinfo:
+        make_settings(trusted_proxy_hops=value)
+
+    assert "TRUSTED_PROXY_HOPS" in str(excinfo.value)
+
+
+@pytest.mark.parametrize("value", [1, 2, 3])
+def test_trusted_proxy_hops_accepts_positive(make_settings, value):
+    assert make_settings(trusted_proxy_hops=value).trusted_proxy_hops == value
 
 
 # --- S2: login sets both cookies and returns no token ----------------------
@@ -175,7 +206,8 @@ def test_session_cookie_is_secure_on_https():
     assert "Secure" in _cookie_header(response, settings.csrf_cookie_name)
 
 
-def test_session_cookie_is_secure_behind_https_forwarding_proxy():
+def test_session_cookie_is_secure_behind_trusted_https_forwarding_proxy(monkeypatch):
+    monkeypatch.setattr(settings, "forwarded_allow_ips", "testclient")
     client = TestClient(_test_app())
 
     response = _login(client, headers={"X-Forwarded-Proto": "https"})
@@ -185,10 +217,55 @@ def test_session_cookie_is_secure_behind_https_forwarding_proxy():
     assert "Secure" in _cookie_header(response, settings.csrf_cookie_name)
 
 
-def test_session_cookie_uses_only_the_first_forwarded_proto_value():
+def test_direct_client_cannot_control_scheme_with_forwarded_proto(monkeypatch):
+    # No proxy is configured, so the header is ignored even over plain http.
+    monkeypatch.setattr(settings, "forwarded_allow_ips", "")
     client = TestClient(_test_app())
 
-    # First hop https wins even if a later proxy appended http.
+    response = _login(client, headers={"X-Forwarded-Proto": "https"})
+
+    assert response.status_code == 200
+    assert "Secure" not in _cookie_header(response, settings.session_cookie_name)
+    assert "Secure" not in _cookie_header(response, settings.csrf_cookie_name)
+
+
+def test_untrusted_peer_cannot_control_scheme_with_forwarded_proto(monkeypatch):
+    monkeypatch.setattr(settings, "forwarded_allow_ips", "10.0.0.5")
+    client = TestClient(_test_app())
+
+    response = _login(client, headers={"X-Forwarded-Proto": "https"})
+
+    assert response.status_code == 200
+    assert "Secure" not in _cookie_header(response, settings.session_cookie_name)
+
+
+def test_trusted_proxy_uses_the_last_configured_hop_for_forwarded_proto(monkeypatch):
+    monkeypatch.setattr(settings, "forwarded_allow_ips", "testclient")
+    client = TestClient(_test_app())
+
+    # With one trusted proxy hop, the rightmost value is the proxy's view.
+    response = _login(client, headers={"X-Forwarded-Proto": "http,https"})
+
+    assert response.status_code == 200
+    assert "Secure" in _cookie_header(response, settings.session_cookie_name)
+
+
+def test_forwarded_proto_with_fewer_values_than_hops_is_not_trusted(monkeypatch):
+    monkeypatch.setattr(settings, "forwarded_allow_ips", "testclient")
+    monkeypatch.setattr(settings, "trusted_proxy_hops", 2)
+    client = TestClient(_test_app())
+
+    response = _login(client, headers={"X-Forwarded-Proto": "https"})
+
+    assert response.status_code == 200
+    assert "Secure" not in _cookie_header(response, settings.session_cookie_name)
+
+
+def test_forwarded_proto_respects_the_configured_hop_count(monkeypatch):
+    monkeypatch.setattr(settings, "forwarded_allow_ips", "testclient")
+    monkeypatch.setattr(settings, "trusted_proxy_hops", 2)
+    client = TestClient(_test_app())
+
     response = _login(client, headers={"X-Forwarded-Proto": "https,http"})
 
     assert response.status_code == 200
@@ -483,14 +560,26 @@ def test_websocket_echoes_the_offered_bearer_subprotocol():
     assert accept.get("subprotocol") == "bearer"
 
 
-def test_session_cookie_is_not_secure_when_the_first_forwarded_proto_is_http():
+def test_session_cookie_is_not_secure_when_the_trusted_hop_is_http(monkeypatch):
+    monkeypatch.setattr(settings, "forwarded_allow_ips", "testclient")
     client = TestClient(_test_app())
 
-    response = _login(client, headers={"X-Forwarded-Proto": "http,https"})
+    response = _login(client, headers={"X-Forwarded-Proto": "https,http"})
 
     assert response.status_code == 200
     assert "Secure" not in _cookie_header(response, settings.session_cookie_name)
     assert "Secure" not in _cookie_header(response, settings.csrf_cookie_name)
+
+
+def test_production_default_marks_cookies_secure_even_over_plain_http(monkeypatch, make_settings):
+    monkeypatch.setattr(settings, "session_cookie_secure", make_settings().session_cookie_secure)
+    client = TestClient(_test_app())
+
+    response = _login(client)
+
+    assert response.status_code == 200
+    assert "Secure" in _cookie_header(response, settings.session_cookie_name)
+    assert "Secure" in _cookie_header(response, settings.csrf_cookie_name)
 
 
 def test_invalid_bearer_with_a_valid_session_cookie_is_401_not_a_csrf_bypass():

@@ -109,11 +109,19 @@ class Settings(BaseSettings):
     # Session cookies (C5): the JWT travels in an HttpOnly cookie and a second,
     # page-readable cookie carries the CSRF double-submit token.
     session_cookie_name: str = "ovpn_session"
-    # "auto" marks the cookies Secure per request (https scheme or the first
-    # X-Forwarded-Proto hop); "true"/"false" force the attribute.
-    session_cookie_secure: str = "auto"
+    # "true" (safe default) always marks the cookies Secure; "false" forces it
+    # off (explicit LAN opt-out, warned); "auto" decides per request from the
+    # https scheme or, only from a trusted proxy peer, X-Forwarded-Proto.
+    session_cookie_secure: str = "true"
     session_cookie_samesite: str = "strict"
     csrf_cookie_name: str = "ovpn_csrf"
+    # Reverse-proxy trust (MO-02): exact peer addresses (comma-separated) that
+    # may supply X-Forwarded-* headers, matching uvicorn's
+    # --forwarded-allow-ips. Empty trusts no peer; "*" is rejected.
+    forwarded_allow_ips: str = ""
+    # How many proxies are trusted to append X-Forwarded-Proto. The value is
+    # taken that many entries from the right of the comma-separated list.
+    trusted_proxy_hops: int = 1
     
     # Authorization Configuration
     authorized_groups: List[str]
@@ -144,6 +152,23 @@ class Settings(BaseSettings):
     def validate_session_cookie_secure(cls, v: str) -> str:
         if v not in ('auto', 'true', 'false'):
             raise ValueError("SESSION_COOKIE_SECURE must be 'auto', 'true' or 'false'")
+        return v
+
+    @field_validator('forwarded_allow_ips')
+    @classmethod
+    def validate_forwarded_allow_ips(cls, v: str) -> str:
+        tokens = [token.strip() for token in (v or "").split(",") if token.strip()]
+        if "*" in tokens:
+            raise ValueError(
+                "FORWARDED_ALLOW_IPS must list exact trusted proxy IPs, never '*'"
+            )
+        return ",".join(tokens)
+
+    @field_validator('trusted_proxy_hops')
+    @classmethod
+    def validate_trusted_proxy_hops(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("TRUSTED_PROXY_HOPS must be at least 1")
         return v
 
     @field_validator('jwt_algorithm')
@@ -196,6 +221,11 @@ class Settings(BaseSettings):
                     "LDAP_SERVER is plaintext (ldap://). Credentials are sent "
                     "unencrypted. Prefer ldaps://host:636 or set LDAP_START_TLS=true."
                 )
+        if self.session_cookie_secure == 'false':
+            logger.warning(
+                "SESSION_COOKIE_SECURE=false: session cookies will travel "
+                "without the Secure attribute even over HTTPS."
+            )
         if "*" in (self.cors_origins or []):
             logger.warning(
                 "CORS_ORIGINS contains '*'. Restrict it to the real frontend origins."

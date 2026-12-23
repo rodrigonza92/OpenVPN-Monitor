@@ -85,5 +85,9 @@ case "$FORWARDED_IPS" in
         ;;
 esac
 
+# Export the resolved allowlist so app.config trusts the same proxy peers that
+# uvicorn trusts for --proxy-headers (MO-02: X-Forwarded-Proto from only them).
+export FORWARDED_ALLOW_IPS="$FORWARDED_IPS"
+
 echo "Starting OpenVPN Monitor Backend..."
 exec uvicorn app.main:app --host 0.0.0.0 --port ${API_PORT} --proxy-headers --forwarded-allow-ips "$FORWARDED_IPS"

@@ -52,6 +52,11 @@ def test_entrypoint_enables_proxy_headers_with_bounded_allow_list():
     assert "${API_PORT}" in line
 
 
+def test_entrypoint_exports_the_resolved_proxy_allowlist_to_the_app():
+    script = ENTRYPOINT.read_text()
+    assert 'export FORWARDED_ALLOW_IPS="$FORWARDED_IPS"' in script
+
+
 async def _whoami(scope, receive, send):
     """Tiny ASGI app answering with audit_logger's view of the client."""
     info = audit_logger.get_client_info(Request(scope))

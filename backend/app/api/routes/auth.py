@@ -39,14 +39,29 @@ class LoginResponse(BaseModel):
     expires_in: int
 
 
+def _is_trusted_proxy_peer(request: Request) -> bool:
+    """Whether the direct peer is in the configured proxy allowlist."""
+    client = request.client
+    peer = client.host if client else None
+    if not peer:
+        return False
+    allowed = {
+        token.strip()
+        for token in (settings.forwarded_allow_ips or "").split(",")
+        if token.strip()
+    }
+    return peer in allowed
+
+
 def _cookie_secure(request: Request) -> bool:
     """Decide the cookies' Secure attribute for this request.
 
-    ``SESSION_COOKIE_SECURE=true``/``false`` force it. ``auto`` (the default)
-    marks the cookies Secure when the request is https: either directly
-    (uvicorn's ``--proxy-headers`` rewrites the scheme for trusted proxies, see
-    docker-entrypoint.sh) or behind a proxy that sent ``X-Forwarded-Proto``
-    (first value of the list).
+    ``SESSION_COOKIE_SECURE=true`` (the safe default) always marks them Secure;
+    ``false`` forces it off. ``auto`` marks them Secure when the request is
+    https directly, or when the direct peer is a configured trusted proxy and
+    its ``X-Forwarded-Proto`` entry (taken ``TRUSTED_PROXY_HOPS`` entries from
+    the right) is https. A direct or untrusted client cannot control it via
+    headers.
     """
     mode = settings.session_cookie_secure
     if mode == "true":
@@ -55,9 +70,18 @@ def _cookie_secure(request: Request) -> bool:
         return False
     if request.url.scheme == "https":
         return True
+    if not _is_trusted_proxy_peer(request):
+        return False
     forwarded_proto = request.headers.get("X-Forwarded-Proto", "")
-    first_hop = forwarded_proto.split(",")[0].strip().lower()
-    return first_hop == "https"
+    values = [
+        value.strip().lower()
+        for value in forwarded_proto.split(",")
+        if value.strip()
+    ]
+    hops = settings.trusted_proxy_hops
+    if hops < 1 or len(values) < hops:
+        return False
+    return values[-hops] == "https"
 
 
 @router.get("/mode")
