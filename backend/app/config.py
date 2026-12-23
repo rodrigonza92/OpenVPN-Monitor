@@ -146,6 +146,18 @@ class Settings(BaseSettings):
             raise ValueError("SESSION_COOKIE_SECURE must be 'auto', 'true' or 'false'")
         return v
 
+    @field_validator('jwt_algorithm')
+    @classmethod
+    def validate_jwt_algorithm(cls, v: str) -> str:
+        # MO-01: python-jose has an unpatched algorithm-confusion advisory
+        # (GHSA-3qf3-8w2g-rqmx). The service signs and verifies with a single
+        # symmetric secret, so pin the algorithm to exactly HS256.
+        if v != "HS256":
+            raise ValueError(
+                "JWT_ALGORITHM must be 'HS256'; asymmetric or other values are not supported"
+            )
+        return v
+
     @model_validator(mode='after')
     def validate_auth_config(self) -> 'Settings':
         self._validate_secrets()

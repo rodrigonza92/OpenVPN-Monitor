@@ -92,3 +92,26 @@ def test_ldap_mode_does_not_require_a_local_admin_password(make_settings):
     )
 
     assert settings.auth_mode == "ldap"
+
+
+# MO-01: python-jose has an unpatched algorithm-confusion advisory, so the
+# signing algorithm must stay pinned to HS256 at startup.
+
+def test_jwt_algorithm_hs256_is_accepted(make_settings):
+    settings = make_settings(jwt_algorithm="HS256")
+
+    assert settings.jwt_algorithm == "HS256"
+
+
+def test_jwt_algorithm_defaults_to_hs256(make_settings):
+    settings = make_settings()
+
+    assert settings.jwt_algorithm == "HS256"
+
+
+@pytest.mark.parametrize("algorithm", ["RS256", "ES256", "HS384", "hs256", "Hs256", "", "none"])
+def test_jwt_algorithm_other_values_are_rejected(make_settings, algorithm):
+    with pytest.raises(ValidationError) as excinfo:
+        make_settings(jwt_algorithm=algorithm)
+
+    assert "JWT_ALGORITHM must be 'HS256'" in str(excinfo.value)
