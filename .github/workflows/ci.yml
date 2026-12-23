@@ -31,8 +31,11 @@ jobs:
 
       - name: Auditoria de dependencias Python (pip-audit)
         run: >-
+          # PYSEC-2026-1325 (ecdsa 0.19.2) no tiene versión corregida publicada;
+          # se exceptúa explícitamente mientras no haya fix.
           pip-audit --require-hashes -r backend/requirements.lock
           --ignore-vuln GHSA-3qf3-8w2g-rqmx
+          --ignore-vuln PYSEC-2026-1325
 
   frontend:
     name: build del frontend
